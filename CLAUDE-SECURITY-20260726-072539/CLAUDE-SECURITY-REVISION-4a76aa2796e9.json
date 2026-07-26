@@ -1,0 +1,93 @@
+{
+  "generated_at": "2026-07-26T19:45:09+00:00",
+  "scan_root": "/home/user/MiroFish",
+  "products_dir": "/home/user/MiroFish/CLAUDE-SECURITY-20260726-072539",
+  "mode": "scan",
+  "scope": [],
+  "revision": {
+    "versioned": true,
+    "commit": "4a76aa2796e908b1ba48785fb4063e33ca2e3300",
+    "branch": "claude/security-plugin-setup-dyppje",
+    "dirty": false
+  },
+  "revision_source": "self-reported",
+  "model": null,
+  "effort": "medium",
+  "run_shape": {
+    "requested_effort": "medium",
+    "collapsed": null,
+    "source": "coverage.json",
+    "diff_files": null,
+    "diff_lines": null,
+    "scope_files": null,
+    "empty_diff": false,
+    "empty_scope": false,
+    "researchers_dispatched": 30,
+    "skipped_components": [
+      {
+        "name": "docs-and-license",
+        "paths": [
+          "README.md",
+          "README-EN.md",
+          "LICENSE",
+          "CLAUDE.md",
+          ".gitignore"
+        ],
+        "reason": "Documentation and license text, no executable logic"
+      },
+      {
+        "name": "static-assets",
+        "paths": [
+          "static"
+        ],
+        "reason": "Static image/screenshot assets used only in README/marketing, no code"
+      },
+      {
+        "name": "frontend-assets",
+        "paths": [
+          "frontend/src/assets"
+        ],
+        "reason": "Logo image assets, not executable code"
+      },
+      {
+        "name": "backend-lockfiles",
+        "paths": [
+          "backend/requirements.txt",
+          "backend/pyproject.toml",
+          "backend/uv.lock"
+        ],
+        "reason": "Dependency manifests/lockfiles, not first-party code; third-party package vetting is out of scope for this pass"
+      },
+      {
+        "name": "git-metadata",
+        "paths": [
+          ".git"
+        ],
+        "reason": "Version control internals, not source code"
+      }
+    ],
+    "completeness_check_outcome": "checked",
+    "unaccounted_top_level_dirs": [],
+    "inventory_fallback": null,
+    "top_level_dir_count": 4
+  },
+  "findings": {
+    "total": 8,
+    "high": 1,
+    "medium": 7,
+    "low": 0
+  },
+  "verification": {
+    "status": "verified",
+    "candidates": 32,
+    "candidates_deduped": 29,
+    "panel_votes": 72,
+    "panel_reviewed_findings": 8,
+    "panel_quorum_findings": 8,
+    "unreviewed_candidate_sites": 0,
+    "attested_findings": 0,
+    "reason": null,
+    "researchers_dispatched": 30,
+    "researchers_returned": 30
+  }
+}
