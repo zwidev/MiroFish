@@ -17,9 +17,36 @@ from ..utils.file_parser import FileParser
 from ..utils.logger import get_logger
 from ..models.task import TaskManager, TaskStatus
 from ..models.project import ProjectManager, ProjectStatus
+from ..utils.safe_paths import PROJECT_ID_RE, UnsafePathError, validate_resource_id
 
 # 获取日志器
 logger = get_logger('mirofish.api')
+
+
+@graph_bp.before_request
+def _confine_graph_route_ids():
+    view_args = request.view_args or {}
+    project_id = view_args.get("project_id")
+    if project_id is not None:
+        try:
+            view_args["project_id"] = validate_resource_id(project_id, PROJECT_ID_RE)
+        except UnsafePathError:
+            return jsonify({
+                "success": False,
+                "error": "无效的 project_id"
+            }), 400
+    if request.is_json:
+        data = request.get_json(silent=True) or {}
+        body_project_id = data.get("project_id")
+        if body_project_id:
+            try:
+                validate_resource_id(body_project_id, PROJECT_ID_RE)
+            except UnsafePathError:
+                return jsonify({
+                    "success": False,
+                    "error": "无效的 project_id"
+                }), 400
+    return None
 
 
 def allowed_file(filename: str) -> bool:
@@ -37,6 +64,14 @@ def get_project(project_id: str):
     """
     获取项目详情
     """
+    try:
+        project_id = validate_resource_id(project_id, PROJECT_ID_RE)
+    except UnsafePathError:
+        return jsonify({
+            "success": False,
+            "error": "无效的 project_id"
+        }), 400
+
     project = ProjectManager.get_project(project_id)
     
     if not project:
@@ -71,6 +106,14 @@ def delete_project(project_id: str):
     """
     删除项目
     """
+    try:
+        project_id = validate_resource_id(project_id, PROJECT_ID_RE)
+    except UnsafePathError:
+        return jsonify({
+            "success": False,
+            "error": "无效的 project_id"
+        }), 400
+
     success = ProjectManager.delete_project(project_id)
     
     if not success:
@@ -90,6 +133,14 @@ def reset_project(project_id: str):
     """
     重置项目状态（用于重新构建图谱）
     """
+    try:
+        project_id = validate_resource_id(project_id, PROJECT_ID_RE)
+    except UnsafePathError:
+        return jsonify({
+            "success": False,
+            "error": "无效的 project_id"
+        }), 400
+
     project = ProjectManager.get_project(project_id)
     
     if not project:
@@ -302,6 +353,14 @@ def build_graph():
             return jsonify({
                 "success": False,
                 "error": "请提供 project_id"
+            }), 400
+
+        try:
+            project_id = validate_resource_id(project_id, PROJECT_ID_RE)
+        except UnsafePathError:
+            return jsonify({
+                "success": False,
+                "error": "无效的 project_id"
             }), 400
         
         # 获取项目

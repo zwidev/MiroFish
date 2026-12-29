@@ -15,8 +15,67 @@ from ..services.simulation_manager import SimulationManager, SimulationStatus
 from ..services.simulation_runner import SimulationRunner, RunnerStatus
 from ..utils.logger import get_logger
 from ..models.project import ProjectManager
+from ..utils.safe_paths import (
+    PROJECT_ID_RE,
+    SIMULATION_ID_RE,
+    UnsafePathError,
+    confined_child,
+    confined_simulation_dir,
+    validate_platform,
+    validate_resource_id,
+)
 
 logger = get_logger('mirofish.api.simulation')
+
+
+def _invalid_simulation_id_response():
+    return jsonify({
+        "success": False,
+        "error": "无效的 simulation_id"
+    }), 400
+
+
+def _validated_simulation_id(simulation_id: str):
+    return validate_resource_id(simulation_id, SIMULATION_ID_RE)
+
+
+@simulation_bp.before_request
+def _confine_simulation_route_ids():
+    view_args = request.view_args or {}
+    simulation_id = view_args.get("simulation_id")
+    if simulation_id is not None:
+        try:
+            view_args["simulation_id"] = _validated_simulation_id(simulation_id)
+        except UnsafePathError:
+            return _invalid_simulation_id_response()
+
+    if request.is_json:
+        data = request.get_json(silent=True) or {}
+        body_simulation_id = data.get("simulation_id")
+        if body_simulation_id:
+            try:
+                _validated_simulation_id(body_simulation_id)
+            except UnsafePathError:
+                return _invalid_simulation_id_response()
+        body_project_id = data.get("project_id")
+        if body_project_id:
+            try:
+                validate_resource_id(body_project_id, PROJECT_ID_RE)
+            except UnsafePathError:
+                return jsonify({
+                    "success": False,
+                    "error": "无效的 project_id"
+                }), 400
+        platform = data.get("platform")
+        if platform:
+            try:
+                validate_platform(platform, allow_parallel=True)
+            except UnsafePathError:
+                return jsonify({
+                    "success": False,
+                    "error": "无效的 platform"
+                }), 400
+    return None
 
 
 # Interview prompt 优化前缀
@@ -199,6 +258,14 @@ def create_simulation():
                 "success": False,
                 "error": "请提供 project_id"
             }), 400
+
+        try:
+            project_id = validate_resource_id(project_id, PROJECT_ID_RE)
+        except UnsafePathError:
+            return jsonify({
+                "success": False,
+                "error": "无效的 project_id"
+            }), 400
         
         project = ProjectManager.get_project(project_id)
         if not project:
@@ -255,7 +322,10 @@ def _check_simulation_prepared(simulation_id: str) -> tuple:
     import os
     from ..config import Config
     
-    simulation_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
+    try:
+        simulation_dir = confined_simulation_dir(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
+    except UnsafePathError:
+        return False, {"reason": "无效的 simulation_id"}
     
     # 检查目录是否存在
     if not os.path.exists(simulation_dir):
@@ -410,6 +480,10 @@ def prepare_simulation():
                 "success": False,
                 "error": "请提供 simulation_id"
             }), 400
+        try:
+            simulation_id = _validated_simulation_id(simulation_id)
+        except UnsafePathError:
+            return _invalid_simulation_id_response()
         
         manager = SimulationManager()
         state = manager.get_simulation(simulation_id)
@@ -993,6 +1067,14 @@ def get_simulation_profiles(simulation_id: str):
     try:
         platform = request.args.get('platform', 'reddit')
         
+        try:
+            platform = validate_platform(platform)
+        except UnsafePathError:
+            return jsonify({
+                "success": False,
+                "error": "无效的 platform"
+            }), 400
+
         manager = SimulationManager()
         profiles = manager.get_profiles(simulation_id, platform=platform)
         
@@ -1054,9 +1136,14 @@ def get_simulation_profiles_realtime(simulation_id: str):
     
     try:
         platform = request.args.get('platform', 'reddit')
-        
-        # 获取模拟目录
-        sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
+        try:
+            platform = validate_platform(platform)
+            sim_dir = confined_simulation_dir(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
+        except UnsafePathError:
+            return jsonify({
+                "success": False,
+                "error": "无效的 simulation_id 或 platform"
+            }), 400
         
         if not os.path.exists(sim_dir):
             return jsonify({
@@ -1159,7 +1246,10 @@ def get_simulation_config_realtime(simulation_id: str):
     
     try:
         # 获取模拟目录
-        sim_dir = os.path.join(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
+        try:
+            sim_dir = confined_simulation_dir(Config.OASIS_SIMULATION_DATA_DIR, simulation_id)
+        except UnsafePathError:
+            return _invalid_simulation_id_response()
         
         if not os.path.exists(sim_dir):
             return jsonify({
@@ -1168,7 +1258,9 @@ def get_simulation_config_realtime(simulation_id: str):
             }), 404
         
         # 配置文件路径
-        config_file = os.path.join(sim_dir, "simulation_config.json")
+        config_file = confined_child(
+            Config.OASIS_SIMULATION_DATA_DIR, simulation_id, SIMULATION_ID_RE, "simulation_config.json"
+        )
         
         # 检查文件是否存在
         file_exists = os.path.exists(config_file)
@@ -1290,9 +1382,12 @@ def get_simulation_config(simulation_id: str):
 def download_simulation_config(simulation_id: str):
     """下载模拟配置文件"""
     try:
-        manager = SimulationManager()
-        sim_dir = manager._get_simulation_dir(simulation_id)
-        config_path = os.path.join(sim_dir, "simulation_config.json")
+        try:
+            config_path = confined_child(
+                Config.OASIS_SIMULATION_DATA_DIR, simulation_id, SIMULATION_ID_RE, "simulation_config.json"
+            )
+        except UnsafePathError:
+            return _invalid_simulation_id_response()
         
         if not os.path.exists(config_path):
             return jsonify({
@@ -1995,14 +2090,20 @@ def get_simulation_posts(simulation_id: str):
         platform = request.args.get('platform', 'reddit')
         limit = request.args.get('limit', 50, type=int)
         offset = request.args.get('offset', 0, type=int)
-        
-        sim_dir = os.path.join(
-            os.path.dirname(__file__),
-            f'../../uploads/simulations/{simulation_id}'
-        )
-        
-        db_file = f"{platform}_simulation.db"
-        db_path = os.path.join(sim_dir, db_file)
+
+        try:
+            platform = validate_platform(platform)
+            db_path = confined_child(
+                Config.OASIS_SIMULATION_DATA_DIR,
+                simulation_id,
+                SIMULATION_ID_RE,
+                f"{platform}_simulation.db",
+            )
+        except UnsafePathError:
+            return jsonify({
+                "success": False,
+                "error": "无效的 simulation_id 或 platform"
+            }), 400
         
         if not os.path.exists(db_path):
             return jsonify({
@@ -2072,12 +2173,15 @@ def get_simulation_comments(simulation_id: str):
         limit = request.args.get('limit', 50, type=int)
         offset = request.args.get('offset', 0, type=int)
         
-        sim_dir = os.path.join(
-            os.path.dirname(__file__),
-            f'../../uploads/simulations/{simulation_id}'
-        )
-        
-        db_path = os.path.join(sim_dir, "reddit_simulation.db")
+        try:
+            db_path = confined_child(
+                Config.OASIS_SIMULATION_DATA_DIR,
+                simulation_id,
+                SIMULATION_ID_RE,
+                "reddit_simulation.db",
+            )
+        except UnsafePathError:
+            return _invalid_simulation_id_response()
         
         if not os.path.exists(db_path):
             return jsonify({

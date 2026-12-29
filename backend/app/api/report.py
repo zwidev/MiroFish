@@ -15,8 +15,58 @@ from ..services.simulation_manager import SimulationManager
 from ..models.project import ProjectManager
 from ..models.task import TaskManager, TaskStatus
 from ..utils.logger import get_logger
+from ..utils.safe_paths import (
+    REPORT_ID_RE,
+    SIMULATION_ID_RE,
+    UnsafePathError,
+    validate_resource_id,
+)
 
 logger = get_logger('mirofish.api.report')
+
+
+@report_bp.before_request
+def _confine_report_route_ids():
+    view_args = request.view_args or {}
+    report_id = view_args.get("report_id")
+    if report_id is not None:
+        try:
+            view_args["report_id"] = validate_resource_id(report_id, REPORT_ID_RE)
+        except UnsafePathError:
+            return jsonify({
+                "success": False,
+                "error": "无效的 report_id"
+            }), 400
+    simulation_id = view_args.get("simulation_id")
+    if simulation_id is not None:
+        try:
+            view_args["simulation_id"] = validate_resource_id(simulation_id, SIMULATION_ID_RE)
+        except UnsafePathError:
+            return jsonify({
+                "success": False,
+                "error": "无效的 simulation_id"
+            }), 400
+    if request.is_json:
+        data = request.get_json(silent=True) or {}
+        body_simulation_id = data.get("simulation_id")
+        if body_simulation_id:
+            try:
+                validate_resource_id(body_simulation_id, SIMULATION_ID_RE)
+            except UnsafePathError:
+                return jsonify({
+                    "success": False,
+                    "error": "无效的 simulation_id"
+                }), 400
+    query_simulation_id = request.args.get("simulation_id")
+    if query_simulation_id:
+        try:
+            validate_resource_id(query_simulation_id, SIMULATION_ID_RE)
+        except UnsafePathError:
+            return jsonify({
+                "success": False,
+                "error": "无效的 simulation_id"
+            }), 400
+    return None
 
 
 # ============== 报告生成接口 ==============

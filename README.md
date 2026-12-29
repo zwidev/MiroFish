@@ -125,6 +125,11 @@ LLM_MODEL_NAME=qwen-plus
 # Zep Cloud 配置
 # 每月免费额度即可支撑简单使用：https://app.getzep.com/
 ZEP_API_KEY=your_zep_api_key
+
+# 接口访问令牌。未设置时，删除/停止/重置等破坏性操作会被拒绝。
+# 两个变量请填同一个值，网页界面才能调用接口。
+MIROFISH_API_TOKEN=replace_with_a_long_random_secret
+VITE_MIROFISH_API_TOKEN=replace_with_a_long_random_secret
 ```
 
 #### 2. 安装依赖

@@ -51,6 +51,8 @@ Docker: `docker-compose.yml` runs `ghcr.io/666ghj/mirofish:latest`, reads `.env`
 Copy `.env.example`. Key vars: `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL_NAME` (OpenAI-compatible;
 upstream suggests Alibaba Bailian `qwen-plus`), `ZEP_API_KEY` (memory graph), and optional
 `LLM_BOOST_*` (omit the boost vars entirely if unused — do not leave them blank).
+`MIROFISH_API_TOKEN` is required for destructive API actions (fail closed if unset). Set
+`VITE_MIROFISH_API_TOKEN` to the same value so the frontend can send `Authorization: Bearer …`.
 
 ## Conventions
 

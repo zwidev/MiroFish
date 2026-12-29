@@ -14,6 +14,14 @@ from enum import Enum
 
 from ..config import Config
 from ..utils.logger import get_logger
+from ..utils.safe_paths import (
+    SIMULATION_ID_RE,
+    UnsafePathError,
+    confined_child,
+    confined_simulation_dir,
+    validate_platform,
+    validate_resource_id,
+)
 from .zep_entity_reader import ZepEntityReader, FilteredEntities
 from .oasis_profile_generator import OasisProfileGenerator, OasisAgentProfile
 from .simulation_config_generator import SimulationConfigGenerator, SimulationParameters
@@ -135,15 +143,16 @@ class SimulationManager:
         # 内存中的模拟状态缓存
         self._simulations: Dict[str, SimulationState] = {}
     
-    def _get_simulation_dir(self, simulation_id: str) -> str:
-        """获取模拟数据目录"""
-        sim_dir = os.path.join(self.SIMULATION_DATA_DIR, simulation_id)
-        os.makedirs(sim_dir, exist_ok=True)
+    def _get_simulation_dir(self, simulation_id: str, create: bool = False) -> str:
+        """获取模拟数据目录，并确保它位于 SIMULATION_DATA_DIR 内。"""
+        sim_dir = confined_simulation_dir(self.SIMULATION_DATA_DIR, simulation_id)
+        if create:
+            os.makedirs(sim_dir, exist_ok=True)
         return sim_dir
     
     def _save_simulation_state(self, state: SimulationState):
         """保存模拟状态到文件"""
-        sim_dir = self._get_simulation_dir(state.simulation_id)
+        sim_dir = self._get_simulation_dir(state.simulation_id, create=True)
         state_file = os.path.join(sim_dir, "state.json")
         
         state.updated_at = datetime.now().isoformat()
@@ -155,10 +164,18 @@ class SimulationManager:
     
     def _load_simulation_state(self, simulation_id: str) -> Optional[SimulationState]:
         """从文件加载模拟状态"""
+        try:
+            validate_resource_id(simulation_id, SIMULATION_ID_RE)
+        except UnsafePathError:
+            return None
+
         if simulation_id in self._simulations:
             return self._simulations[simulation_id]
         
-        sim_dir = self._get_simulation_dir(simulation_id)
+        try:
+            sim_dir = self._get_simulation_dir(simulation_id, create=False)
+        except UnsafePathError:
+            return None
         state_file = os.path.join(sim_dir, "state.json")
         
         if not os.path.exists(state_file):
@@ -266,7 +283,7 @@ class SimulationManager:
             state.status = SimulationStatus.PREPARING
             self._save_simulation_state(state)
             
-            sim_dir = self._get_simulation_dir(simulation_id)
+            sim_dir = self._get_simulation_dir(simulation_id, create=True)
             
             # ========== 阶段1: 读取并过滤实体 ==========
             if progress_callback:
@@ -466,7 +483,11 @@ class SimulationManager:
         if os.path.exists(self.SIMULATION_DATA_DIR):
             for sim_id in os.listdir(self.SIMULATION_DATA_DIR):
                 # 跳过隐藏文件（如 .DS_Store）和非目录文件
-                sim_path = os.path.join(self.SIMULATION_DATA_DIR, sim_id)
+                try:
+                    validate_resource_id(sim_id, SIMULATION_ID_RE)
+                    sim_path = confined_simulation_dir(self.SIMULATION_DATA_DIR, sim_id)
+                except UnsafePathError:
+                    continue
                 if sim_id.startswith('.') or not os.path.isdir(sim_path):
                     continue
                 
@@ -483,8 +504,10 @@ class SimulationManager:
         if not state:
             raise ValueError(f"模拟不存在: {simulation_id}")
         
-        sim_dir = self._get_simulation_dir(simulation_id)
-        profile_path = os.path.join(sim_dir, f"{platform}_profiles.json")
+        platform = validate_platform(platform)
+        profile_path = confined_child(
+            self.SIMULATION_DATA_DIR, simulation_id, SIMULATION_ID_RE, f"{platform}_profiles.json"
+        )
         
         if not os.path.exists(profile_path):
             return []
@@ -494,8 +517,12 @@ class SimulationManager:
     
     def get_simulation_config(self, simulation_id: str) -> Optional[Dict[str, Any]]:
         """获取模拟配置"""
-        sim_dir = self._get_simulation_dir(simulation_id)
-        config_path = os.path.join(sim_dir, "simulation_config.json")
+        try:
+            config_path = confined_child(
+                self.SIMULATION_DATA_DIR, simulation_id, SIMULATION_ID_RE, "simulation_config.json"
+            )
+        except UnsafePathError:
+            return None
         
         if not os.path.exists(config_path):
             return None
@@ -506,7 +533,9 @@ class SimulationManager:
     def get_run_instructions(self, simulation_id: str) -> Dict[str, str]:
         """获取运行说明"""
         sim_dir = self._get_simulation_dir(simulation_id)
-        config_path = os.path.join(sim_dir, "simulation_config.json")
+        config_path = confined_child(
+            self.SIMULATION_DATA_DIR, simulation_id, SIMULATION_ID_RE, "simulation_config.json"
+        )
         scripts_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../scripts'))
         
         return {
