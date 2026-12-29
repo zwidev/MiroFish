@@ -12,6 +12,13 @@ from typing import Dict, Any, List, Optional
 from enum import Enum
 from dataclasses import dataclass, field, asdict
 from ..config import Config
+from ..utils.safe_paths import (
+    PROJECT_ID_RE,
+    UnsafePathError,
+    confined_child,
+    confined_project_dir,
+    validate_resource_id,
+)
 
 
 class ProjectStatus(str, Enum):
@@ -111,23 +118,23 @@ class ProjectManager:
     
     @classmethod
     def _get_project_dir(cls, project_id: str) -> str:
-        """获取项目目录路径"""
-        return os.path.join(cls.PROJECTS_DIR, project_id)
+        """获取项目目录路径，并确保它位于 PROJECTS_DIR 内。"""
+        return confined_project_dir(cls.PROJECTS_DIR, project_id)
     
     @classmethod
     def _get_project_meta_path(cls, project_id: str) -> str:
         """获取项目元数据文件路径"""
-        return os.path.join(cls._get_project_dir(project_id), 'project.json')
+        return confined_child(cls.PROJECTS_DIR, project_id, PROJECT_ID_RE, 'project.json')
     
     @classmethod
     def _get_project_files_dir(cls, project_id: str) -> str:
         """获取项目文件存储目录"""
-        return os.path.join(cls._get_project_dir(project_id), 'files')
+        return confined_child(cls.PROJECTS_DIR, project_id, PROJECT_ID_RE, 'files')
     
     @classmethod
     def _get_project_text_path(cls, project_id: str) -> str:
         """获取项目提取文本存储路径"""
-        return os.path.join(cls._get_project_dir(project_id), 'extracted_text.txt')
+        return confined_child(cls.PROJECTS_DIR, project_id, PROJECT_ID_RE, 'extracted_text.txt')
     
     @classmethod
     def create_project(cls, name: str = "Unnamed Project") -> Project:
@@ -143,6 +150,7 @@ class ProjectManager:
         cls._ensure_projects_dir()
         
         project_id = f"proj_{uuid.uuid4().hex[:12]}"
+        validate_resource_id(project_id, PROJECT_ID_RE)
         now = datetime.now().isoformat()
         
         project = Project(
@@ -184,7 +192,10 @@ class ProjectManager:
         Returns:
             Project对象，如果不存在返回None
         """
-        meta_path = cls._get_project_meta_path(project_id)
+        try:
+            meta_path = cls._get_project_meta_path(project_id)
+        except UnsafePathError:
+            return None
         
         if not os.path.exists(meta_path):
             return None
@@ -209,6 +220,10 @@ class ProjectManager:
         
         projects = []
         for project_id in os.listdir(cls.PROJECTS_DIR):
+            try:
+                validate_resource_id(project_id, PROJECT_ID_RE)
+            except UnsafePathError:
+                continue
             project = cls.get_project(project_id)
             if project:
                 projects.append(project)
@@ -229,11 +244,17 @@ class ProjectManager:
         Returns:
             是否删除成功
         """
-        project_dir = cls._get_project_dir(project_id)
-        
-        if not os.path.exists(project_dir):
+        try:
+            project_dir = cls._get_project_dir(project_id)
+        except UnsafePathError:
             return False
-        
+
+        # Re-check after resolution so a swapped symlink cannot redirect rmtree.
+        if not os.path.isdir(project_dir) or os.path.islink(project_dir):
+            return False
+        if not os.path.commonpath([os.path.realpath(project_dir), os.path.realpath(cls.PROJECTS_DIR)]) == os.path.realpath(cls.PROJECTS_DIR):
+            return False
+
         shutil.rmtree(project_dir)
         return True
     
@@ -257,6 +278,8 @@ class ProjectManager:
         ext = os.path.splitext(original_filename)[1].lower()
         safe_filename = f"{uuid.uuid4().hex[:8]}{ext}"
         file_path = os.path.join(files_dir, safe_filename)
+        if os.path.commonpath([os.path.realpath(os.path.dirname(file_path)), os.path.realpath(files_dir)]) != os.path.realpath(files_dir):
+            raise UnsafePathError("upload path escapes project files directory")
         
         # 保存文件
         file_storage.save(file_path)
@@ -281,7 +304,10 @@ class ProjectManager:
     @classmethod
     def get_extracted_text(cls, project_id: str) -> Optional[str]:
         """获取提取的文本"""
-        text_path = cls._get_project_text_path(project_id)
+        try:
+            text_path = cls._get_project_text_path(project_id)
+        except UnsafePathError:
+            return None
         
         if not os.path.exists(text_path):
             return None
@@ -292,7 +318,10 @@ class ProjectManager:
     @classmethod
     def get_project_files(cls, project_id: str) -> List[str]:
         """获取项目的所有文件路径"""
-        files_dir = cls._get_project_files_dir(project_id)
+        try:
+            files_dir = cls._get_project_files_dir(project_id)
+        except UnsafePathError:
+            return []
         
         if not os.path.exists(files_dir):
             return []

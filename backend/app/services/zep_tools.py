@@ -1508,10 +1508,12 @@ class ZepToolsService:
         import csv
         
         # 构建人设文件路径
-        sim_dir = os.path.join(
-            os.path.dirname(__file__), 
-            f'../../uploads/simulations/{simulation_id}'
-        )
+        from ..utils.safe_paths import confined_simulation_dir, UnsafePathError
+        simulations_dir = os.path.join(os.path.dirname(__file__), '../../uploads/simulations')
+        try:
+            sim_dir = confined_simulation_dir(simulations_dir, simulation_id)
+        except UnsafePathError:
+            return []
         
         profiles = []
         

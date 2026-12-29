@@ -21,6 +21,13 @@ from enum import Enum
 from ..config import Config
 from ..utils.llm_client import LLMClient
 from ..utils.logger import get_logger
+from ..utils.safe_paths import (
+    REPORT_ID_RE,
+    UnsafePathError,
+    confined_child,
+    confined_report_dir,
+    validate_resource_id,
+)
 from .zep_tools import (
     ZepToolsService, 
     SearchResult, 
@@ -48,9 +55,8 @@ class ReportLogger:
             report_id: 报告ID，用于确定日志文件路径
         """
         self.report_id = report_id
-        self.log_file_path = os.path.join(
-            Config.UPLOAD_FOLDER, 'reports', report_id, 'agent_log.jsonl'
-        )
+        reports_dir = os.path.join(Config.UPLOAD_FOLDER, 'reports')
+        self.log_file_path = confined_child(reports_dir, report_id, REPORT_ID_RE, 'agent_log.jsonl')
         self.start_time = datetime.now()
         self._ensure_log_file()
     
@@ -319,9 +325,8 @@ class ReportConsoleLogger:
             report_id: 报告ID，用于确定日志文件路径
         """
         self.report_id = report_id
-        self.log_file_path = os.path.join(
-            Config.UPLOAD_FOLDER, 'reports', report_id, 'console_log.txt'
-        )
+        reports_dir = os.path.join(Config.UPLOAD_FOLDER, 'reports')
+        self.log_file_path = confined_child(reports_dir, report_id, REPORT_ID_RE, 'console_log.txt')
         self._ensure_log_file()
         self._file_handler = None
         self._setup_file_handler()
@@ -1908,8 +1913,8 @@ class ReportManager:
     
     @classmethod
     def _get_report_folder(cls, report_id: str) -> str:
-        """获取报告文件夹路径"""
-        return os.path.join(cls.REPORTS_DIR, report_id)
+        """获取报告文件夹路径，并确保它位于 REPORTS_DIR 内。"""
+        return confined_report_dir(cls.REPORTS_DIR, report_id)
     
     @classmethod
     def _ensure_report_folder(cls, report_id: str) -> str:
@@ -1921,37 +1926,37 @@ class ReportManager:
     @classmethod
     def _get_report_path(cls, report_id: str) -> str:
         """获取报告元信息文件路径"""
-        return os.path.join(cls._get_report_folder(report_id), "meta.json")
+        return confined_child(cls.REPORTS_DIR, report_id, REPORT_ID_RE, "meta.json")
     
     @classmethod
     def _get_report_markdown_path(cls, report_id: str) -> str:
         """获取完整报告Markdown文件路径"""
-        return os.path.join(cls._get_report_folder(report_id), "full_report.md")
+        return confined_child(cls.REPORTS_DIR, report_id, REPORT_ID_RE, "full_report.md")
     
     @classmethod
     def _get_outline_path(cls, report_id: str) -> str:
         """获取大纲文件路径"""
-        return os.path.join(cls._get_report_folder(report_id), "outline.json")
+        return confined_child(cls.REPORTS_DIR, report_id, REPORT_ID_RE, "outline.json")
     
     @classmethod
     def _get_progress_path(cls, report_id: str) -> str:
         """获取进度文件路径"""
-        return os.path.join(cls._get_report_folder(report_id), "progress.json")
+        return confined_child(cls.REPORTS_DIR, report_id, REPORT_ID_RE, "progress.json")
     
     @classmethod
     def _get_section_path(cls, report_id: str, section_index: int) -> str:
         """获取章节Markdown文件路径"""
-        return os.path.join(cls._get_report_folder(report_id), f"section_{section_index:02d}.md")
+        return confined_child(cls.REPORTS_DIR, report_id, REPORT_ID_RE, f"section_{section_index:02d}.md")
     
     @classmethod
     def _get_agent_log_path(cls, report_id: str) -> str:
         """获取 Agent 日志文件路径"""
-        return os.path.join(cls._get_report_folder(report_id), "agent_log.jsonl")
+        return confined_child(cls.REPORTS_DIR, report_id, REPORT_ID_RE, "agent_log.jsonl")
     
     @classmethod
     def _get_console_log_path(cls, report_id: str) -> str:
         """获取控制台日志文件路径"""
-        return os.path.join(cls._get_report_folder(report_id), "console_log.txt")
+        return confined_child(cls.REPORTS_DIR, report_id, REPORT_ID_RE, "console_log.txt")
     
     @classmethod
     def get_console_log(cls, report_id: str, from_line: int = 0) -> Dict[str, Any]:
@@ -1973,7 +1978,15 @@ class ReportManager:
                 "has_more": 是否还有更多日志
             }
         """
-        log_path = cls._get_console_log_path(report_id)
+        try:
+            log_path = cls._get_console_log_path(report_id)
+        except UnsafePathError:
+            return {
+                "logs": [],
+                "total_lines": 0,
+                "from_line": 0,
+                "has_more": False
+            }
         
         if not os.path.exists(log_path):
             return {
@@ -2031,7 +2044,15 @@ class ReportManager:
                 "has_more": 是否还有更多日志
             }
         """
-        log_path = cls._get_agent_log_path(report_id)
+        try:
+            log_path = cls._get_agent_log_path(report_id)
+        except UnsafePathError:
+            return {
+                "logs": [],
+                "total_lines": 0,
+                "from_line": 0,
+                "has_more": False
+            }
         
         if not os.path.exists(log_path):
             return {
@@ -2227,7 +2248,10 @@ class ReportManager:
     @classmethod
     def get_progress(cls, report_id: str) -> Optional[Dict[str, Any]]:
         """获取报告生成进度"""
-        path = cls._get_progress_path(report_id)
+        try:
+            path = cls._get_progress_path(report_id)
+        except UnsafePathError:
+            return None
         
         if not os.path.exists(path):
             return None
@@ -2242,7 +2266,10 @@ class ReportManager:
         
         返回所有已保存的章节文件信息
         """
-        folder = cls._get_report_folder(report_id)
+        try:
+            folder = cls._get_report_folder(report_id)
+        except UnsafePathError:
+            return []
         
         if not os.path.exists(folder):
             return []
@@ -2445,11 +2472,17 @@ class ReportManager:
     @classmethod
     def get_report(cls, report_id: str) -> Optional[Report]:
         """获取报告"""
-        path = cls._get_report_path(report_id)
+        try:
+            safe_id = validate_resource_id(report_id, REPORT_ID_RE)
+            path = cls._get_report_path(safe_id)
+        except UnsafePathError:
+            return None
         
         if not os.path.exists(path):
             # 兼容旧格式：检查直接存储在reports目录下的文件
-            old_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.json")
+            old_path = os.path.join(os.path.realpath(cls.REPORTS_DIR), f"{safe_id}.json")
+            if not os.path.commonpath([os.path.realpath(old_path), os.path.realpath(cls.REPORTS_DIR)]) == os.path.realpath(cls.REPORTS_DIR):
+                return None
             if os.path.exists(old_path):
                 path = old_path
             else:
@@ -2548,18 +2581,25 @@ class ReportManager:
         """删除报告（整个文件夹）"""
         import shutil
         
-        folder_path = cls._get_report_folder(report_id)
+        try:
+            safe_id = validate_resource_id(report_id, REPORT_ID_RE)
+            folder_path = cls._get_report_folder(safe_id)
+        except UnsafePathError:
+            return False
         
         # 新格式：删除整个文件夹
-        if os.path.exists(folder_path) and os.path.isdir(folder_path):
+        if os.path.exists(folder_path) and os.path.isdir(folder_path) and not os.path.islink(folder_path):
+            if os.path.commonpath([os.path.realpath(folder_path), os.path.realpath(cls.REPORTS_DIR)]) != os.path.realpath(cls.REPORTS_DIR):
+                return False
             shutil.rmtree(folder_path)
-            logger.info(f"报告文件夹已删除: {report_id}")
+            logger.info(f"报告文件夹已删除: {safe_id}")
             return True
         
         # 兼容旧格式：删除单独的文件
         deleted = False
-        old_json_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.json")
-        old_md_path = os.path.join(cls.REPORTS_DIR, f"{report_id}.md")
+        reports_root = os.path.realpath(cls.REPORTS_DIR)
+        old_json_path = os.path.join(reports_root, f"{safe_id}.json")
+        old_md_path = os.path.join(reports_root, f"{safe_id}.md")
         
         if os.path.exists(old_json_path):
             os.remove(old_json_path)

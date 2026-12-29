@@ -125,6 +125,11 @@ LLM_MODEL_NAME=qwen-plus
 # Zep Cloud Configuration
 # Free monthly quota is sufficient for simple usage: https://app.getzep.com/
 ZEP_API_KEY=your_zep_api_key
+
+# Required API token. Destructive actions (delete/stop/reset) refuse to run if this is unset.
+# Use the same value for both variables so the web UI can authenticate.
+MIROFISH_API_TOKEN=replace_with_a_long_random_secret
+VITE_MIROFISH_API_TOKEN=replace_with_a_long_random_secret
 ```
 
 #### 2. Install Dependencies
